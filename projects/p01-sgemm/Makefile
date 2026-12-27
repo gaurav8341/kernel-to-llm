@@ -3,9 +3,10 @@
 # links cuBLAS.
 #
 #   make                                  build bench + checker
-#   make run-check                        CPU reference, 512^3
-#   make run-check ARGS="512 256 128"     any M N K
-#   make run-check ARGS="--data correctness/data"
+#   make run-check                        simple checker
+#   make run-check-full                   full checker, CPU reference, 512^3
+#   make run-check-full ARGS="512 256 128"     any M N K
+#   make run-check-full ARGS="--data correctness/data"
 #   make reference SHAPE="1024 1024 1024" numpy reference -> correctness/data/
 #   make run-bench                        512^2, 1024^2, 4096^2
 #   make run-bench SIZES="2048"           one size
@@ -67,9 +68,9 @@ SHAPE ?=
 # .PHONY tells make these names are commands, not files to produce. Without it,
 # a file named `clean` in this directory would count as the target, make would
 # find it already up to date, and `make clean` would do nothing at all.
-.PHONY: all run-bench run-check run-probe reference ptx sass clean
+.PHONY: all run-bench run-check run-check-full run-probe reference ptx sass clean
 
-all: $(BIN_DIR)/sgemm_bench $(BIN_DIR)/check_sgemm $(BIN_DIR)/sgemm_probe
+all: $(BIN_DIR)/sgemm_bench $(BIN_DIR)/check_sgemm $(BIN_DIR)/check_sgemm_full $(BIN_DIR)/sgemm_probe
 
 # Order-only prerequisite (everything after the `|`): make requires the
 # directory to EXIST but ignores its timestamp. That distinction matters —
@@ -82,6 +83,9 @@ $(OBJ_DIR)/%.o: src/%.cu $(HEADERS) | $(OBJ_DIR)
 	$(NVCC) $(FLAGS) -c $< -o $@
 
 $(BIN_DIR)/check_sgemm: correctness/check_sgemm.cu $(KERNEL_OBJS) $(HEADERS) | $(BIN_DIR)
+	$(NVCC) $(FLAGS) $< $(KERNEL_OBJS) -o $@
+
+$(BIN_DIR)/check_sgemm_full: correctness/check_sgemm_full.cu $(KERNEL_OBJS) $(HEADERS) | $(BIN_DIR)
 	$(NVCC) $(FLAGS) $< $(KERNEL_OBJS) -o $@
 
 # -lcublas only here: the bench needs cuBLAS as its baseline and its reference,
@@ -103,6 +107,9 @@ run-bench: $(BIN_DIR)/sgemm_bench
 
 run-check: $(BIN_DIR)/check_sgemm
 	./$(BIN_DIR)/check_sgemm $(ARGS)
+
+run-check-full: $(BIN_DIR)/check_sgemm_full
+	./$(BIN_DIR)/check_sgemm_full $(ARGS)
 
 reference:
 	python3 correctness/reference.py $(SHAPE)

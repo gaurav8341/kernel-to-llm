@@ -77,7 +77,7 @@ struct Results {
 // truth. abs_floor in particular has to grow with however many fp32 additions
 // the kernel chains together: 1e-5 is right for a handful and too tight for a
 // GEMM at K=512, where it false-alarms on a correct kernel. See
-// abs_floor_for_k() in p01-sgemm/correctness/check_sgemm.cu for the reasoning.
+// abs_floor_for_k() in p01-sgemm/correctness/check_sgemm_full.cu for the reasoning.
 inline Results check_close_host(const float *ref, const float *got, size_t n,
                                 double rel_tol = 1e-4, double abs_floor = 1e-5) {
     Results r;

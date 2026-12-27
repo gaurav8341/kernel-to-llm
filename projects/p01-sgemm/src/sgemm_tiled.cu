@@ -47,7 +47,11 @@ void sgemm_tiled(int M, int N, int K, float alpha,
                 TILE_DIM, TILE_DIM, blockSize.x, blockSize.y, blockSize.x);
         exit(EXIT_FAILURE);
     }
+    
+    dim3 gridSize ((N + blockSize.x - 1) / blockSize.x,
+                   (M + blockSize.y - 1) / blockSize.y);
 
-    // TODO: grid covering M x N with a ceil-div, then launch sgemmTiledKernel
-    // with <<<gridSize, blockSize>>> and CUDA_CHECK(cudaGetLastError()).
+    sgemm_tiled<<<gridSize, blockSize>>>(M, N, K, alpha, dA, dB, beta, dC);
+    CUDA_CHECK(cudaGetLastError());
+    
 }

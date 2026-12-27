@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a numpy matmul reference for check_sgemm --data.
+"""Generate a numpy matmul reference for check_sgemm_full --data.
 
 Needs numpy:  pip install numpy
 

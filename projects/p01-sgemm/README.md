@@ -63,7 +63,8 @@ naive kernel looking "close to cuBLAS" at that size means less than it appears.
 | `src/sgemm_naive.cu` | Week 2 kernel — **your** code |
 | `src/sgemm_tiled.cu` | Week 3 kernel — **your** code |
 | `bench/sgemm_bench.cu` | timing harness + cuBLAS baseline, emits the markdown table above |
-| `correctness/check_sgemm.cu` | rel-tol 1e-4 check against a CPU or numpy reference |
+| `correctness/check_sgemm.cu` | simple check against a CPU reference — **your** code |
+| `correctness/check_sgemm_full.cu` | full checker: rel-tol 1e-4 against a CPU or numpy reference, any shape, variant and block options |
 | `correctness/reference.py` | numpy matmul reference → raw float32 dumps for `--data` |
 | `reports/ptx/`, `reports/sass/` | `make ptx` / `make sass` output |
 
@@ -74,10 +75,11 @@ is one copy of each kernel and the same code is what gets timed and what gets ve
 
 ```sh
 make                                  # build bench + checker
-make run-check                        # CPU reference, 512³
-make run-check ARGS="1024 1024 1024"  # bigger CPU reference (slower)
+make run-check                        # simple checker
+make run-check-full                   # full checker, CPU reference, 512³
+make run-check-full ARGS="1024 1024 1024"  # bigger CPU reference (slower)
 make reference SHAPE="1024 1024 1024" # numpy reference → correctness/data/
-make run-check ARGS="--data correctness/data"
+make run-check-full ARGS="--data correctness/data"
 make run-bench                        # 512², 1024², 4096²
 make run-bench SIZES="2048"           # one size
 make ptx                              # PTX dump + opcode histogram
@@ -85,7 +87,7 @@ make sass                             # SASS dump + register/spill report
 ```
 
 `reference.py` needs numpy, which is not currently installed in this machine's default
-python — `pip install numpy` (P08+ will want it regardless). Until then `make run-check`
+python — `pip install numpy` (P08+ will want it regardless). Until then `make run-check-full`
 uses the built-in CPU reference, which needs nothing.
 
 Correctness is checked at two tolerances on purpose: `correctness/` uses 1e-4 against a
