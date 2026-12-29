@@ -26,6 +26,42 @@ __global__ void sgemmTiledKernel(int M, int N, int K, float alpha,
                                  const float *A, const float *B,
                                  float beta, float *C) {
     // TODO
+    __shared__ float dATile[TILE_DIM][TILE_DIM];
+    __shared__ float dBTile[TILE_DIM][TILE_DIM];
+
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+
+    int col = threadIdx.x + blockDim.x * blockIdx.x;
+    int row = threadIdx.y + blockDim.y * blockIdx.y; // rows 
+
+    // if (col >= N || row >= M){
+    //     return;
+    // }
+
+    float psum = 0;
+
+    int numPhases = (K + TILE_DIM - 1 )/ TILE_DIM;
+    for (int i = 0; i < numPhases; i++){
+        int ka = i * TILE_DIM;// + tx;
+        dATile[ty][tx] = (row < M && (ka + tx) < K) ? A[row * K + (ka + tx)] : 0.0f;
+        // dATile[ty][tx] = A[row * K + (i * TILE_DIM + tx)];
+        dBTile[ty][tx] = ((ka + ty) < K && col < N) ? B[(ka + ty) * N + col] : 0.0f;
+
+        __syncthreads();
+
+        for(int j = 0; j < TILE_DIM; j++){
+            psum += dATile[ty][j] * dBTile[j][tx];
+        }        
+        // psum += A[K * row + i] * B[i * N + col];
+        __syncthreads();
+    }
+
+    if (col < N && row < M){
+        C[row * N + col] = alpha * psum + beta * C[row * N + col];
+    }
+    
+
 }
 
 // No default argument here: C++ allows it on the DECLARATION only (sgemm.cuh).
@@ -51,7 +87,7 @@ void sgemm_tiled(int M, int N, int K, float alpha,
     dim3 gridSize ((N + blockSize.x - 1) / blockSize.x,
                    (M + blockSize.y - 1) / blockSize.y);
 
-    sgemm_tiled<<<gridSize, blockSize>>>(M, N, K, alpha, dA, dB, beta, dC);
+    sgemmTiledKernel<<<gridSize, blockSize>>>(M, N, K, alpha, dA, dB, beta, dC);
     CUDA_CHECK(cudaGetLastError());
     
 }
