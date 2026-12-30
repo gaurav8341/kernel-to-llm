@@ -34,26 +34,30 @@ the before/after of each change is one line rather than a manual grep.
 
 ### Results
 
-Fill in from `make run-bench` once the kernels are written. Target is 60–70% of peak;
-for reference, cuBLAS itself reaches ~71% of this machine's measured peak at 4096².
+Target is 60–70% of peak. Every row comes from one run of
+`make run-probe ARGS="--blocks 16x16 --sizes 512,1024,4096 --reps 10"` (best of 10 after
+1 warmup). `tiled` is the one-element-per-thread kernel with `TILE_DIM` = 16.
 
 | Size | Kernel | Time (ms) | TFLOPS | % of peak | % of cuBLAS |
 |---|---|---|---|---|---|
-| 512² | naive | | | | |
-| 512² | tiled | | | | |
-| 512² | cuBLAS | 0.123 | 2.19 | 53% | 100% |
-| 1024² | naive | | | | |
-| 1024² | tiled | | | | |
-| 1024² | cuBLAS | 0.806 | 2.66 | 65% | 100% |
-| 4096² | naive | | | | |
-| 4096² | tiled | | | | |
-| 4096² | cuBLAS | 46.748 | 2.94 | 71% | 100% |
+| 512² | naive | 0.623 | 0.43 | 10% | 13% |
+| 512² | tiled | 0.474 | 0.57 | 14% | 17% |
+| 512² | cuBLAS | 0.080 | 3.35 | 81% | 100% |
+| 1024² | naive | 4.921 | 0.44 | 11% | 10% |
+| 1024² | tiled | 4.577 | 0.47 | 11% | 11% |
+| 1024² | cuBLAS | 0.497 | 4.32 | 105% | 100% |
+| 4096² | naive | 412.0 | 0.33 | 8% | 11% |
+| 4096² | tiled | 299.3 | 0.46 | 11% | 16% |
+| 4096² | cuBLAS | 47.0 | 2.92 | 71% | 100% |
 
-Peak is 4.12 TFLOPS measured / 4.33 theoretical — see [`docs/hardware-spec-sheet.md`](../../docs/hardware-spec-sheet.md).
-The cuBLAS row is a real measurement from this machine (best of 10 after 3 warmup) and is
-the baseline the other two rows have to be read against. Note cuBLAS's own climb from 53%
-to 71% as the matrices grow: at 512² there is not enough work to saturate 20 SMs, so a
-naive kernel looking "close to cuBLAS" at that size means less than it appears.
+**Read "% of cuBLAS" first; it is the steadier column.** The GPU clock is not locked, so
+absolute times move between runs, but over three runs each kernel stayed within about
+1 percentage point of the same share of cuBLAS.
+
+"% of peak" is against the 4.12 TFLOPS measured in P00 (4.33 theoretical at 1.057 GHz, see
+[`docs/hardware-spec-sheet.md`](../../docs/hardware-spec-sheet.md)). The GPU can run well
+above 1.057 GHz, which is how cuBLAS shows more than 100% at 1024². The 4096² runs are
+much longer and probably limited by the 35 W power cap.
 
 ### Layout
 
