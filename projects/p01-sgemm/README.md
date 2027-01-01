@@ -34,25 +34,37 @@ the before/after of each change is one line rather than a manual grep.
 
 ### Results
 
-Target is 60–70% of peak. Every row comes from one run of
-`make run-probe ARGS="--blocks 16x16 --sizes 512,1024,4096 --reps 10"` (best of 10 after
-1 warmup). `tiled` is the one-element-per-thread kernel with `TILE_DIM` = 16.
+Target is 60–70% of peak. The tiled kernel reaches **88% of cuBLAS at 4096²**.
 
 | Size | Kernel | Time (ms) | TFLOPS | % of peak | % of cuBLAS |
 |---|---|---|---|---|---|
-| 512² | naive | 0.623 | 0.43 | 10% | 13% |
-| 512² | tiled | 0.474 | 0.57 | 14% | 17% |
-| 512² | cuBLAS | 0.080 | 3.35 | 81% | 100% |
-| 1024² | naive | 4.921 | 0.44 | 11% | 10% |
-| 1024² | tiled | 4.577 | 0.47 | 11% | 11% |
-| 1024² | cuBLAS | 0.497 | 4.32 | 105% | 100% |
-| 4096² | naive | 412.0 | 0.33 | 8% | 11% |
-| 4096² | tiled | 299.3 | 0.46 | 11% | 16% |
-| 4096² | cuBLAS | 47.0 | 2.92 | 71% | 100% |
+| 512² | naive | 0.621 | 0.43 | 11% | 13% |
+| 512² | tiled, `PATCH=1` | 0.473 | 0.57 | 14% | 17% |
+| 512² | **tiled, `PATCH=8`** | 0.121 | 2.22 | 54% | 67% |
+| 512² | cuBLAS | 0.082 | 3.28 | 80% | 100% |
+| 1024² | naive | 5.419 | 0.40 | 10% | 10% |
+| 1024² | tiled, `PATCH=1` | 3.730 | 0.58 | 14% | 13% |
+| 1024² | **tiled, `PATCH=8`** | 0.702 | 3.06 | 74% | 71% |
+| 1024² | cuBLAS | 0.499 | 4.30 | 104% | 100% |
+| 4096² | naive | 436.9 | 0.32 | 8% | 11% |
+| 4096² | tiled, `PATCH=1` | 309.3 | 0.44 | 11% | 16% |
+| 4096² | **tiled, `PATCH=8`** | 56.0 | 2.46 | 60% | 88% |
+| 4096² | cuBLAS | 49.0 | 2.81 | 68% | 100% |
 
-**Read "% of cuBLAS" first; it is the steadier column.** The GPU clock is not locked, so
-absolute times move between runs, but over three runs each kernel stayed within about
-1 percentage point of the same share of cuBLAS.
+Each thread of the tiled kernel computes a `PATCH` × `PATCH` patch of C. With `PATCH=1`,
+every multiply-add needs two shared-memory reads, and that is what limits it. With
+`PATCH=8`, 16 reads feed 64 multiply-adds. `TILE_DIM` is 16 in both tiled rows, and a plain
+`make` builds `PATCH=8`.
+
+**How it was measured.** Each kernel was timed on its own, right after cuBLAS, with
+`make run-probe ARGS="--only tiled --sizes 512,1024,4096 --reps 10"` (best of 10 after 1
+warmup). The table shows the median of three such runs. Time the kernels separately: in a
+combined run the long naive launches come first, and the tiled kernel then measured only
+about 55% of cuBLAS at 1024².
+
+**Read "% of cuBLAS" first; it is the steadier column.** It compares against cuBLAS from the
+same run, and stayed within about 1 percentage point across the three runs. The GPU clock is
+not locked, so absolute times can move much more.
 
 "% of peak" is against the 4.12 TFLOPS measured in P00 (4.33 theoretical at 1.057 GHz, see
 [`docs/hardware-spec-sheet.md`](../../docs/hardware-spec-sheet.md)). The GPU can run well
@@ -86,6 +98,7 @@ make reference SHAPE="1024 1024 1024" # numpy reference → correctness/data/
 make run-check-full ARGS="--data correctness/data"
 make run-bench                        # 512², 1024², 4096²
 make run-bench SIZES="2048"           # one size
+make clean && make TILE=32 PATCH=4    # other tile / patch size (clean needed)
 make ptx                              # PTX dump + opcode histogram
 make sass                             # SASS dump + register/spill report
 ```
