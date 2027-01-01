@@ -6,7 +6,7 @@
 #include "sgemm.cuh"
 
 #ifndef TILED_PATCH
-#define TILED_PATCH 2 // default when make gets no PATCH=
+#define TILED_PATCH 8 // default when make gets no PATCH=
 #endif
 constexpr int PATCH = TILED_PATCH; // each thread computes PATCH x PATCH of C
 
@@ -66,6 +66,7 @@ __global__ void sgemmTiledKernel(int M, int N, int K, float alpha,
 
         __syncthreads();
 
+        #pragma unroll
         for(int j = 0; j < TILE_DIM; j++){
             // float b = dBTile[j][tx];
             // #pragma unroll
