@@ -36,20 +36,23 @@ the before/after of each change is one line rather than a manual grep.
 
 Target is 60–70% of peak. The tiled kernel reaches **88% of cuBLAS at 4096²**.
 
-| Size | Kernel | Time (ms) | TFLOPS | % of peak | % of cuBLAS |
-|---|---|---|---|---|---|
-| 512² | naive | 0.621 | 0.43 | 11% | 13% |
-| 512² | tiled, `PATCH=1` | 0.473 | 0.57 | 14% | 17% |
-| 512² | **tiled, `PATCH=8`** | 0.121 | 2.22 | 54% | 67% |
-| 512² | cuBLAS | 0.082 | 3.28 | 80% | 100% |
-| 1024² | naive | 5.419 | 0.40 | 10% | 10% |
-| 1024² | tiled, `PATCH=1` | 3.730 | 0.58 | 14% | 13% |
-| 1024² | **tiled, `PATCH=8`** | 0.702 | 3.06 | 74% | 71% |
-| 1024² | cuBLAS | 0.499 | 4.30 | 104% | 100% |
-| 4096² | naive | 436.9 | 0.32 | 8% | 11% |
-| 4096² | tiled, `PATCH=1` | 309.3 | 0.44 | 11% | 16% |
-| 4096² | **tiled, `PATCH=8`** | 56.0 | 2.46 | 60% | 88% |
-| 4096² | cuBLAS | 49.0 | 2.81 | 68% | 100% |
+| Size | Kernel | Block (threads) | Grid (blocks) | Time (ms) | TFLOPS | % of peak | % of cuBLAS |
+|---|---|---|---|---|---|---|---|
+| 512² | naive | 16×16 | 32×32 | 0.621 | 0.43 | 11% | 13% |
+| 512² | tiled, `PATCH=1` | 16×16 | 32×32 | 0.473 | 0.57 | 14% | 17% |
+| 512² | **tiled, `PATCH=8`** | 16×16 | 4×4 | 0.121 | 2.22 | 54% | 67% |
+| 512² | cuBLAS | — | — | 0.082 | 3.28 | 80% | 100% |
+| 1024² | naive | 16×16 | 64×64 | 5.419 | 0.40 | 10% | 10% |
+| 1024² | tiled, `PATCH=1` | 16×16 | 64×64 | 3.730 | 0.58 | 14% | 13% |
+| 1024² | **tiled, `PATCH=8`** | 16×16 | 8×8 | 0.702 | 3.06 | 74% | 71% |
+| 1024² | cuBLAS | — | — | 0.499 | 4.30 | 104% | 100% |
+| 4096² | naive | 16×16 | 256×256 | 436.9 | 0.32 | 8% | 11% |
+| 4096² | tiled, `PATCH=1` | 16×16 | 256×256 | 309.3 | 0.44 | 11% | 16% |
+| 4096² | **tiled, `PATCH=8`** | 16×16 | 32×32 | 56.0 | 2.46 | 60% | 88% |
+| 4096² | cuBLAS | — | — | 49.0 | 2.81 | 68% | 100% |
+
+With `PATCH=8` a 16×16 block covers 128×128 elements of C instead of 16×16, so the grid is
+8 times smaller in each direction. cuBLAS does not publish its launch sizes.
 
 Each thread of the tiled kernel computes a `PATCH` × `PATCH` patch of C. With `PATCH=1`,
 every multiply-add needs two shared-memory reads, and that is what limits it. With
