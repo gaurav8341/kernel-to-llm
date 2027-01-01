@@ -5,6 +5,11 @@
 // arithmetic-intensity win you computed for the naive kernel in Week 2.
 #include "sgemm.cuh"
 
+#ifndef TILED_PATCH
+#define TILED_PATCH 2 // default when make gets no PATCH=
+#endif
+constexpr int PATCH = TILED_PATCH; // each thread computes PATCH x PATCH of C
+
 // TODO: tiled version.
 //   - declare __shared__ float As[TILE_DIM][TILE_DIM], Bs[...]
 //   - loop over the K dimension in ceil(K / TILE_DIM) tiles:
@@ -26,39 +31,75 @@ __global__ void sgemmTiledKernel(int M, int N, int K, float alpha,
                                  const float *A, const float *B,
                                  float beta, float *C) {
     // TODO
-    __shared__ float dATile[TILE_DIM][TILE_DIM];
-    __shared__ float dBTile[TILE_DIM][TILE_DIM];
+    __shared__ float dATile[TILE_DIM * PATCH][TILE_DIM];
+    __shared__ float dBTile[TILE_DIM][TILE_DIM * PATCH];
 
     int tx = threadIdx.x;
     int ty = threadIdx.y;
 
-    int col = threadIdx.x + blockDim.x * blockIdx.x;
-    int row = threadIdx.y + blockDim.y * blockIdx.y; // rows 
+    int col = (threadIdx.x + blockDim.x * blockIdx.x) * PATCH;
+    int row = (threadIdx.y + blockDim.y * blockIdx.y) * PATCH; // rows 
 
     // if (col >= N || row >= M){
     //     return;
     // }
 
-    float psum = 0;
+    float psum[PATCH][PATCH]; //= 0;
+    #pragma unroll
+    for(int p =0; p < PATCH; p++){
+        #pragma unroll
+        for(int i = 0; i < PATCH; i++)
+            psum[p][i] = 0.0f;
+    }
 
     int numPhases = (K + TILE_DIM - 1 )/ TILE_DIM;
     for (int i = 0; i < numPhases; i++){
         int ka = i * TILE_DIM;// + tx;
-        dATile[ty][tx] = (row < M && (ka + tx) < K) ? A[row * K + (ka + tx)] : 0.0f;
-        // dATile[ty][tx] = A[row * K + (i * TILE_DIM + tx)];
-        dBTile[ty][tx] = ((ka + ty) < K && col < N) ? B[(ka + ty) * N + col] : 0.0f;
+        
+        #pragma unroll
+        for(int p = 0; p < PATCH; p++){
+            dATile[ty * PATCH + p][tx] = (row + p < M && (ka + tx) < K) ? A[(row + p) * K + (ka + tx)] : 0.0f;
+            dBTile[ty][tx * PATCH + p] = ((ka + ty) < K && (col + p) < N) ? B[(ka + ty) * N + (col + p)] : 0.0f;
+        }
+        // dATile[ty][tx] = (row < M && (ka + tx) < K) ? A[row * K + (ka + tx)] : 0.0f;
+        
 
         __syncthreads();
 
         for(int j = 0; j < TILE_DIM; j++){
-            psum += dATile[ty][j] * dBTile[j][tx];
+            // float b = dBTile[j][tx];
+            // #pragma unroll
+            // for (int p = 0; p < PATCH; p++){
+            //     psum[p] += dATile[ty * PATCH + p][j] * b;
+            // }
+            // psum += dATile[ty][j] * dBTile[j][tx];
+            float a[PATCH], b[PATCH];
+
+            #pragma unroll
+            for(int p = 0; p < PATCH; p++){
+                a[p] = dATile[ty* PATCH + p][j];
+                b[p] = dBTile[j][tx * PATCH + p];
+            }
+
+            #pragma unroll
+            for(int p = 0; p < PATCH; p++){
+                #pragma unroll
+                for(int q = 0; q < PATCH; q++){
+                    psum[p][q] += a[p] * b[q];
+                }
+            }
         }        
         // psum += A[K * row + i] * B[i * N + col];
         __syncthreads();
     }
 
-    if (col < N && row < M){
-        C[row * N + col] = alpha * psum + beta * C[row * N + col];
+    #pragma unroll
+    for(int p = 0; p < PATCH; p++){
+        #pragma unroll
+        for(int q = 0; q < PATCH; q++){
+            if (row + p < M && col + q < N)
+                C[(row + p) * N + (col + q)] = alpha * psum[p][q] + beta * C[(row + p) * N + (col + q)];
+        }
     }
     
 
@@ -84,8 +125,8 @@ void sgemm_tiled(int M, int N, int K, float alpha,
         exit(EXIT_FAILURE);
     }
     
-    dim3 gridSize ((N + blockSize.x - 1) / blockSize.x,
-                   (M + blockSize.y - 1) / blockSize.y);
+    dim3 gridSize ((N + blockSize.x * PATCH- 1) / (blockSize.x * PATCH),
+                   (M + blockSize.y * PATCH - 1) / (blockSize.y * PATCH));
 
     sgemmTiledKernel<<<gridSize, blockSize>>>(M, N, K, alpha, dA, dB, beta, dC);
     CUDA_CHECK(cudaGetLastError());

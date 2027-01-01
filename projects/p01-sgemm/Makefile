@@ -33,6 +33,10 @@ ifneq ($(TILE),)
 TILE_FLAG := -DTILE_DIM=$(TILE)
 endif
 
+ifneq ($(PATCH),)
+TILE_FLAG += -DTILED_PATCH=$(PATCH)
+endif
+
 # -Isrc so correctness/ and bench/ can say #include "sgemm.cuh" without a path.
 FLAGS := -O3 $(ARCH) -I$(COMMON) -Isrc $(TILE_FLAG)
 
