@@ -9,6 +9,17 @@
 #define TILED_PATCH 8 // default when make gets no PATCH=
 #endif
 constexpr int PATCH = TILED_PATCH; // each thread computes PATCH x PATCH of C
+static_assert(PATCH % 4 == 0, "PATCH must be a multiple of 4");
+
+constexpr int PAD = 4;
+
+constexpr int GROUP = PATCH < 4 ? PATCH : 4; // 4 when PATCH is 8
+
+__device__ __forceinline__ int bslot(int tx, int p){
+    return (p / GROUP) * (TILE_DIM * GROUP)
+        + tx * GROUP
+        + p % GROUP;
+}
 
 // TODO: tiled version.
 //   - declare __shared__ float As[TILE_DIM][TILE_DIM], Bs[...]
@@ -31,8 +42,8 @@ __global__ void sgemmTiledKernel(int M, int N, int K, float alpha,
                                  const float *A, const float *B,
                                  float beta, float *C) {
     // TODO
-    __shared__ float dATile[TILE_DIM * PATCH][TILE_DIM];
-    __shared__ float dBTile[TILE_DIM][TILE_DIM * PATCH];
+    __shared__ __align__(16) float dATile[TILE_DIM][TILE_DIM * PATCH + PAD];
+    __shared__ __align__(16) float dBTile[TILE_DIM][TILE_DIM * PATCH];
 
     int tx = threadIdx.x;
     int ty = threadIdx.y;
@@ -56,30 +67,38 @@ __global__ void sgemmTiledKernel(int M, int N, int K, float alpha,
     for (int i = 0; i < numPhases; i++){
         int ka = i * TILE_DIM;// + tx;
         
+        // #pragma unroll
+        // for(int p = 0; p < PATCH; p++){
+        //     dATile[tx][bslot(ty, p)] = (row + p < M && (ka + tx) < K) ? A[(row + p) * K + (ka + tx)] : 0.0f;
+        //     dBTile[ty][bslot(tx, p)] = ((ka + ty) < K && (col + p) < N) ? B[(ka + ty) * N + (col + p)] : 0.0f;
+        // }
         #pragma unroll
-        for(int p = 0; p < PATCH; p++){
-            dATile[ty * PATCH + p][tx] = (row + p < M && (ka + tx) < K) ? A[(row + p) * K + (ka + tx)] : 0.0f;
-            dBTile[ty][tx * PATCH + p] = ((ka + ty) < K && (col + p) < N) ? B[(ka + ty) * N + (col + p)] : 0.0f;
+        for(int g = 0; g < PATCH; g+=4){
+            float va[4], vb[4];
+
+            #pragma unroll
+            for(int q = 0; q < 4; q++){
+                int p = g + q;
+                va[q] = (row + p < M && (ka + tx) < K) ? A[(row + p) * K + (ka + tx)] : 0.0f;
+                vb[q] = ((ka + ty) < K && (col + p) < N) ? B[(ka + ty) * N + (col + p)] : 0.0f;
+
+            }
+
+            *(float4 *) &dATile[tx][bslot(ty, g)] = make_float4(va[0], va[1], va[2], va[3]);
+            *(float4 *) &dBTile[ty][bslot(tx, g)] = make_float4(vb[0], vb[1], vb[2], vb[3]);
         }
-        // dATile[ty][tx] = (row < M && (ka + tx) < K) ? A[row * K + (ka + tx)] : 0.0f;
-        
 
         __syncthreads();
 
         #pragma unroll
         for(int j = 0; j < TILE_DIM; j++){
-            // float b = dBTile[j][tx];
-            // #pragma unroll
-            // for (int p = 0; p < PATCH; p++){
-            //     psum[p] += dATile[ty * PATCH + p][j] * b;
-            // }
-            // psum += dATile[ty][j] * dBTile[j][tx];
+            
             float a[PATCH], b[PATCH];
 
             #pragma unroll
             for(int p = 0; p < PATCH; p++){
-                a[p] = dATile[ty* PATCH + p][j];
-                b[p] = dBTile[j][tx * PATCH + p];
+                a[p] = dATile[j][bslot(ty, p)];
+                b[p] = dBTile[j][bslot(tx, p)];
             }
 
             #pragma unroll
