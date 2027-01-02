@@ -61,9 +61,43 @@ Every kernel uses 16×16-thread blocks. "Tiled, final" is what a plain `make` bu
 (`TILE_DIM=16`, `PATCH=8`). One of its blocks covers 128×128 elements of C instead of 16×16,
 so its grid is 8 times smaller in each direction. cuBLAS does not publish its launch sizes.
 
+### Why the naive kernel is slow
+
+![Naive kernel at 0.31 TFLOPS against cuBLAS at 2.77, with the L1 memory pipeline 99.6% full](docs/images/naive-vs-cublas.png)
+
+Every multiply-add needs two global memory reads, so one 2048² multiply sends 537 million read
+requests. 92% of them hit the L1 cache, but each one still has to go through the L1 memory
+pipeline, which is 99.6% full. Shared memory gets no requests at all:
+
+![ncu memory chart of the naive kernel: 537 M global requests, 0 shared memory requests](reports/naive-32x16-memory-chart.png)
+
+| What | Value | ncu metric |
+|---|---|---|
+| L1 memory pipeline in use | 99.60% | `l1tex__throughput.avg.pct_of_peak_sustained_active` |
+| ↳ the part that is full: requests coming in | 99.58% | `l1tex__lsuin_requests.avg.pct_of_peak_sustained_elapsed` |
+| Global read requests | 537,001,984 | `l1tex__t_requests_pipe_lsu_mem_global_op_ld.sum` |
+| L1 hit rate | 92.44% | `l1tex__t_sector_hit_rate.pct` |
+| L2 in use | 13.47% | `lts__throughput.avg.pct_of_peak_sustained_elapsed` |
+| GPU memory (DRAM) in use | 13.93% | `gpu__dram_throughput.avg.pct_of_peak_sustained_elapsed` |
+| Shared memory reads | 0 | `l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum` |
+
+So the limit is the number of requests, not the amount of data: L2 and DRAM are mostly idle.
+
+The profile is from a 2048² run with 32×16 blocks. Details are in
+[`reports/naive-bottleneck.md`](reports/naive-bottleneck.md). The
+report file itself is not in the repo; create it with the command in those notes, then list these
+values with:
+
+```sh
+ncu --import reports/data/naive-32x16.ncu-rep --print-details all --print-metric-name name
+```
+
 ### What made it faster
 
-Each row adds one change to the row above. Speeds are % of cuBLAS; bank conflicts are for one
+![TFLOPS at 4096² after each step, from 0.31 to 2.82, with cuBLAS at 2.77](docs/images/tiled-steps.png)
+
+Each row adds one change to the row above. Speeds are % of cuBLAS, timed with CUDA events.
+Bank conflicts are the ncu metric `l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum` for one
 1024² launch.
 
 | Step | 512² | 1024² | 2048² | 4096² | Bank conflicts |
@@ -86,6 +120,8 @@ wait. In the B tile, threads used to sit 8 floats apart, so `tx = 0` and `tx = 4
 before:  tx * 8 + p      tx = 0, 1, 2, 3, 4  ->  banks 0, 8, 16, 24, 0    conflict
 after:   bslot(tx, p)    tx = 0, 1, 2, 3, 4  ->  banks 0, 4,  8, 12, 16
 ```
+
+![Reading the B tile: 4 trips with half the banks idle before, 2 full trips after](docs/images/memory-banks.png)
 
 - `bslot()` splits each thread's 8 values into two groups of 4 and puts all the threads' first
   groups side by side. Each thread reads 4 neighbouring floats at once, which fills the gaps.
@@ -141,6 +177,7 @@ above 1.057 GHz, so this column is only a rough guide.
 | `correctness/check_sgemm.cu` | simple check against a CPU reference — **your** code |
 | `correctness/check_sgemm_full.cu` | full checker: rel-tol 1e-4 against a CPU or numpy reference, any shape, variant and block options |
 | `correctness/reference.py` | numpy matmul reference → raw float32 dumps for `--data` |
+| `docs/images/` | charts used in this README |
 | `reports/ptx/`, `reports/sass/` | `make ptx` / `make sass` output |
 
 Both kernels compile into objects that the benchmark and the checker link against, so there
