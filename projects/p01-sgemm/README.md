@@ -16,7 +16,7 @@ Write a raw CUDA matrix multiply without cuBLAS. Naive version first — it will
 ### Week 3 — Tiled kernel + benchmark table
 
 - [ ] Implement tiled GEMM: load tiles into `__shared__` memory, compute locally → `src/sgemm_tiled.cu`
-- [ ] Fix bank conflicts: pad shared memory arrays, verify with ncu bank conflict counter
+- [x] Fix bank conflicts: pad shared memory arrays, verify with ncu bank conflict counter
 - [ ] Benchmark table: naive vs tiled vs cuBLAS at sizes 512², 1024², 4096² → `make run-bench`
 - [ ] README: annotated diagram of the tiling strategy + your TFLOPS numbers
 
@@ -34,45 +34,101 @@ the before/after of each change is one line rather than a manual grep.
 
 ### Results
 
-Target is 60–70% of peak. The tiled kernel reaches **88% of cuBLAS at 4096²**.
+The tiled kernel **matches cuBLAS at 4096²** (102%) and reaches 88–96% of it at the smaller
+sizes. It is about 9× faster than the naive kernel at 4096², and its 65–70% of peak meets the
+60–70% target.
 
-| Size | Kernel | Block (threads) | Grid (blocks) | Time (ms) | TFLOPS | % of peak | % of cuBLAS |
-|---|---|---|---|---|---|---|---|
-| 512² | naive | 16×16 | 32×32 | 0.621 | 0.43 | 11% | 13% |
-| 512² | tiled, `PATCH=1` | 16×16 | 32×32 | 0.473 | 0.57 | 14% | 17% |
-| 512² | **tiled, `PATCH=8`** | 16×16 | 4×4 | 0.121 | 2.22 | 54% | 67% |
-| 512² | cuBLAS | — | — | 0.082 | 3.28 | 80% | 100% |
-| 1024² | naive | 16×16 | 64×64 | 5.419 | 0.40 | 10% | 10% |
-| 1024² | tiled, `PATCH=1` | 16×16 | 64×64 | 3.730 | 0.58 | 14% | 13% |
-| 1024² | **tiled, `PATCH=8`** | 16×16 | 8×8 | 0.702 | 3.06 | 74% | 71% |
-| 1024² | cuBLAS | — | — | 0.499 | 4.30 | 104% | 100% |
-| 4096² | naive | 16×16 | 256×256 | 436.9 | 0.32 | 8% | 11% |
-| 4096² | tiled, `PATCH=1` | 16×16 | 256×256 | 309.3 | 0.44 | 11% | 16% |
-| 4096² | **tiled, `PATCH=8`** | 16×16 | 32×32 | 56.0 | 2.46 | 60% | 88% |
-| 4096² | cuBLAS | — | — | 49.0 | 2.81 | 68% | 100% |
+| Size | Kernel | Grid (blocks) | Time (ms) | TFLOPS | % of peak | % of cuBLAS |
+|---|---|---|---|---|---|---|
+| 512² | naive | 32×32 | 0.715 | 0.38 | 9% | 13% |
+| 512² | tiled, `PATCH=1` | 32×32 | 0.527 | 0.51 | 12% | 17% |
+| 512² | **tiled, final** | 4×4 | 0.093 | 2.88 | 70% | **88%** |
+| 512² | cuBLAS | — | 0.082 | 3.28 | 80% | 100% |
+| 1024² | naive | 64×64 | 6.681 | 0.32 | 8% | 10% |
+| 1024² | tiled, `PATCH=1` | 64×64 | 4.907 | 0.44 | 11% | 13% |
+| 1024² | **tiled, final** | 8×8 | 0.801 | 2.68 | 65% | **93%** |
+| 1024² | cuBLAS | — | 0.740 | 2.90 | 70% | 100% |
+| 2048² | naive | 128×128 | 53.85 | 0.32 | 8% | 9% |
+| 2048² | tiled, `PATCH=1` | 128×128 | 40.28 | 0.43 | 10% | 12% |
+| 2048² | **tiled, final** | 16×16 | 5.989 | 2.87 | 70% | **96%** |
+| 2048² | cuBLAS | — | 5.756 | 2.98 | 72% | 100% |
+| 4096² | naive | 256×256 | 441.8 | 0.31 | 8% | 12% |
+| 4096² | tiled, `PATCH=1` | 256×256 | 319.0 | 0.43 | 10% | 16% |
+| 4096² | **tiled, final** | 32×32 | 48.72 | 2.82 | 68% | **102%** |
+| 4096² | cuBLAS | — | 49.53 | 2.77 | 67% | 100% |
 
-With `PATCH=8` a 16×16 block covers 128×128 elements of C instead of 16×16, so the grid is
-8 times smaller in each direction. cuBLAS does not publish its launch sizes.
+Every kernel uses 16×16-thread blocks. "Tiled, final" is what a plain `make` builds
+(`TILE_DIM=16`, `PATCH=8`). One of its blocks covers 128×128 elements of C instead of 16×16,
+so its grid is 8 times smaller in each direction. cuBLAS does not publish its launch sizes.
 
-Each thread of the tiled kernel computes a `PATCH` × `PATCH` patch of C. With `PATCH=1`,
-every multiply-add needs two shared-memory reads, and that is what limits it. With
-`PATCH=8`, 16 reads feed 64 multiply-adds. `TILE_DIM` is 16 in both tiled rows, and a plain
-`make` builds `PATCH=8`.
+### What made it faster
 
-**How it was measured.** Each kernel was timed on its own, right after cuBLAS, with
-`make run-probe ARGS="--only tiled --sizes 512,1024,4096 --reps 10"` (best of 10 after 1
-warmup). The table shows the median of three such runs. Time the kernels separately: in a
-combined run the long naive launches come first, and the tiled kernel then measured only
-about 55% of cuBLAS at 1024².
+Each row adds one change to the row above. Speeds are % of cuBLAS; bank conflicts are for one
+1024² launch.
 
-**Read "% of cuBLAS" first; it is the steadier column.** It compares against cuBLAS from the
-same run, and stayed within about 1 percentage point across the three runs. The GPU clock is
-not locked, so absolute times can move much more.
+| Step | 512² | 1024² | 2048² | 4096² | Bank conflicts |
+|---|---|---|---|---|---|
+| Tiles in shared memory (`PATCH=1`) | 17% | 13% | 12% | 16% | not measured |
+| 1. Each thread computes 8×8 of C, `k` loop unrolled | 65% | 70% | 71% | 79% | 6,291,456 |
+| 2. New layout for the B tile | 70% | 78% | 80% | 88% | 1,048,576 |
+| 3. New layout for the A tile, with padding | 72% | 82% | 84% | 92% | 1,572,864 |
+| 4. Write the tiles 4 floats at a time | 77% | 88% | 91% | 98% | **0** |
+| 5. Prefetch the next tile | **88%** | **93%** | **96%** | **102%** | 0 |
+
+**1. More math per read.** With `PATCH=1`, every multiply-add needs two shared memory reads,
+and that is what limits it. With `PATCH=8`, 16 reads feed 64 multiply-adds.
+
+**2–4. No bank conflicts.** Shared memory has 32 banks, each one float wide, so a float's bank is
+`index % 32`. When two threads of a warp want different floats from the same bank, one has to
+wait. In the B tile, threads used to sit 8 floats apart, so `tx = 0` and `tx = 4` collided:
+
+```
+before:  tx * 8 + p      tx = 0, 1, 2, 3, 4  ->  banks 0, 8, 16, 24, 0    conflict
+after:   bslot(tx, p)    tx = 0, 1, 2, 3, 4  ->  banks 0, 4,  8, 12, 16
+```
+
+- `bslot()` splits each thread's 8 values into two groups of 4 and puts all the threads' first
+  groups side by side. Each thread reads 4 neighbouring floats at once, which fills the gaps.
+- The A tile is stored as `[k][row]` so that it can use `bslot()` too. Its rows would then be 128
+  floats apart, a multiple of 32, so threads writing different rows would collide. `PAD = 4`
+  makes them 132 apart.
+- After step 3 only the writes still conflicted, because each one stored a single float and left
+  the gaps empty. That is also why the count rises in step 3 while the kernel gets faster. Writing
+  a `float4` fills the gaps, and is why `PATCH` must now be a multiple of 4.
+
+**5. Less waiting on global memory.** A GPU load does not stop the thread; only using the value
+does. The kernel therefore loads the next tile into registers just before multiplying the current
+one, so the data travels while the math runs. This helps most at 512², where there is only one
+block per SM and no other block to switch to while it waits.
+
+The final kernel uses 125 registers per thread. Above 128, only one block would fit on each SM
+instead of two.
+
+To count the bank conflicts:
+
+```sh
+ncu --kernel-name sgemmTiledKernel --launch-skip 1 --launch-count 1 \
+  --metrics l1tex__data_bank_conflicts_pipe_lsu_mem_shared.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared.sum \
+  ./bin/sgemm_probe --only tiled --sizes 1024
+```
+
+### How it was measured
+
+Each kernel was timed against cuBLAS with the two launched alternately, so both see the same GPU
+clock and temperature. Times are medians of 150 launches each at 512² and 1024², 40 at 2048² and
+16 at 4096². A second run gave the same percentages to within about 2 points at 512² and 1 point
+at the other sizes. The cuBLAS rows come from the run against the final kernel. The timing program
+is not in the repo.
+
+`make run-probe` is handy for a quick look, but it times all the cuBLAS launches before the tiled
+ones. At 4096² that made the tiled kernel look about 7 points better than it is.
+
+**Read "% of cuBLAS" first; it is the steadier column.** The GPU clock is not locked, so absolute
+times can move much more.
 
 "% of peak" is against the 4.12 TFLOPS measured in P00 (4.33 theoretical at 1.057 GHz, see
 [`docs/hardware-spec-sheet.md`](../../docs/hardware-spec-sheet.md)). The GPU can run well
-above 1.057 GHz, which is how cuBLAS shows more than 100% at 1024². The 4096² runs are
-much longer and probably limited by the 35 W power cap.
+above 1.057 GHz, so this column is only a rough guide.
 
 ### Layout
 
@@ -101,7 +157,7 @@ make reference SHAPE="1024 1024 1024" # numpy reference → correctness/data/
 make run-check-full ARGS="--data correctness/data"
 make run-bench                        # 512², 1024², 4096²
 make run-bench SIZES="2048"           # one size
-make clean && make TILE=32 PATCH=4    # other tile / patch size (clean needed)
+make clean && make PATCH=4            # other patch size: a multiple of 4 (clean needed)
 make ptx                              # PTX dump + opcode histogram
 make sass                             # SASS dump + register/spill report
 ```
